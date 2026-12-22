@@ -179,30 +179,45 @@
     }
 
     function cleanQuery(title) {
-      return title
-        .replace(/[\|\(\)\[\]\{\}\-\–\—]/g, ' ')
-        .replace(/\b(official|video|hd|4k|full|interview|clip|ft|feat|by)\b/gi, '')
+      // 1. Grab names/subjects inside parentheses first (e.g. "Dwayne Johnson, Kevin Hart, ...")
+      const parenMatch = title.match(/\(([^)]+)\)/);
+      const parenText = parenMatch ? parenMatch[1] : '';
+
+      // 2. Clean the main title by stripping generic format/game words
+      const mainClean = title
+        .replace(/\([^)]*\)/g, ' ')
+        .replace(/[\|\[\]\{\}\-\–\—,&"“”'!?:.]/g, ' ')
+        .replace(/\b(official|video|hd|4k|full|clip|ft|feat|by|cast|play|plays|would|you|rather|tries|challenge|game|win|big|prize|audience|the|and|for|with|to|a|in|on|of|is|at)\b/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      // 3. Keep the first 4 words from parentheses (usually the 2 main people)
+      const namesClean = parenText
+        .replace(/[,&]/g, ' ')
+        .replace(/\b(and|with|ft|feat)\b/gi, '')
         .replace(/\s+/g, ' ')
         .trim()
-        .split(' ')
-        .slice(0, 6)
+        .split(/\s+/)
+        .slice(0, 4)
         .join(' ');
+
+      // 4. Prioritize names + core topic, deduplicate words, max 6 words
+      const combined = `${namesClean} ${mainClean}`.trim().split(/\s+/).filter(Boolean);
+      return [...new Set(combined)].slice(0, 6).join(' ');
     }
 
     async function loadVideo(videoId, knownTitle = '', knownChannel = '') {
-      // 1. Load Embed Player
       ytPlayer.src = `https://www.youtube.com/embed/${videoId}?autoplay=1&rel=0`;
       playerWrap.style.display = 'block';
       nowPlaying.style.display = 'block';
       videoTitle.textContent = knownTitle || 'Loading title...';
       videoChannel.textContent = knownChannel || '';
-      statusMsg.textContent = 'Finding similar videos...';
+      statusMsg.textContent = 'Extracting title & finding similar videos...';
       recGrid.innerHTML = '';
 
       let title = knownTitle;
       let channel = knownChannel;
 
-      // 2. Fetch metadata via noembed if not already known
       if (!title) {
         try {
           const metaRes = await fetch(
@@ -218,10 +233,9 @@
         }
       }
 
-      // 3. Fetch similar videos from our backend
       const query = cleanQuery(title);
       if (!query) {
-        statusMsg.textContent = 'Could not generate recommendations for this video.';
+        statusMsg.textContent = 'Could not extract keywords from title.';
         return;
       }
 
@@ -231,11 +245,11 @@
 
         const filtered = (data.videos || []).filter((v) => v.id !== videoId);
         if (!filtered.length) {
-          statusMsg.textContent = 'No similar videos found.';
+          statusMsg.textContent = `No similar videos found for "${query}".`;
           return;
         }
 
-        statusMsg.textContent = `Similar videos for "${query}"`;
+        statusMsg.textContent = `Recommendations for "${query}"`;
         filtered.forEach((v) => {
           const card = document.createElement('div');
           card.className = 'rec-card';
@@ -256,7 +270,7 @@
           recGrid.appendChild(card);
         });
       } catch (err) {
-        statusMsg.textContent = 'Failed to load recommendations.';
+        statusMsg.textContent = `Failed to load recommendations: ${err.message}`;
       }
     }
 
