@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>YT Player &amp; Related</title>
+  <title>YT Embed &amp; Related</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -48,13 +48,12 @@
       overflow: hidden;
       margin-bottom: 12px;
     }
-    .player-wrap video {
+    .player-wrap iframe {
       position: absolute;
       inset: 0;
       width: 100%;
       height: 100%;
-      background: #000;
-      object-fit: contain;
+      border: 0;
     }
     .now-playing {
       margin-bottom: 20px;
@@ -151,7 +150,7 @@
   </form>
 
   <div class="player-wrap" id="playerWrap" style="display:none;">
-    <video id="videoPlayer" controls playsinline></video>
+    <iframe id="ytPlayer" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>
   </div>
 
   <div class="now-playing" id="nowPlaying" style="display:none;">
@@ -166,7 +165,7 @@
     const urlForm = document.getElementById('urlForm');
     const urlInput = document.getElementById('urlInput');
     const playerWrap = document.getElementById('playerWrap');
-    const videoPlayer = document.getElementById('videoPlayer');
+    const ytPlayer = document.getElementById('ytPlayer');
     const nowPlaying = document.getElementById('nowPlaying');
     const videoTitle = document.getElementById('videoTitle');
     const videoChannel = document.getElementById('videoChannel');
@@ -190,89 +189,47 @@
         .join(' ');
     }
 
-    let currentVideoId = null;
-    let proxyIndex = 0;
-    let proxyUrls = [];
-
-    videoPlayer.addEventListener('error', () => {
-      // If a direct URL or a proxy fails, try the next proxy
-      if (proxyUrls.length > 0 && proxyIndex < proxyUrls.length) {
-        videoPlayer.src = proxyUrls[proxyIndex++];
-        videoPlayer.play().catch(() => {});
-      }
-    });
-
     async function loadVideo(videoId, knownTitle = '', knownChannel = '') {
-      currentVideoId = videoId;
-      proxyIndex = 0;
-      proxyUrls = [];
-
+      // 1. Load Embed Player
+      ytPlayer.src = `https://www.youtube.com/embed/${videoId}?autoplay=1&rel=0`;
       playerWrap.style.display = 'block';
       nowPlaying.style.display = 'block';
-      videoTitle.textContent = knownTitle || 'Loading...';
+      videoTitle.textContent = knownTitle || 'Loading title...';
       videoChannel.textContent = knownChannel || '';
-      statusMsg.textContent = 'Fetching video stream...';
+      statusMsg.textContent = 'Finding similar videos...';
       recGrid.innerHTML = '';
 
-      // 1. Fetch stream info from our serverless function
-      let data;
-      try {
-        const res = await fetch(`/api/stream?id=${encodeURIComponent(videoId)}`);
-        data = await res.json();
-      } catch {
-        statusMsg.textContent = 'Failed to fetch video stream.';
-        return;
-      }
+      let title = knownTitle;
+      let channel = knownChannel;
 
-      const title = knownTitle || data.title || '';
-      const author = knownChannel || data.author || '';
-
-      videoTitle.textContent = title || 'Untitled Video';
-      videoChannel.textContent = author;
-
-      proxyUrls = data.proxyUrls || [];
-
-      // Try direct URL first, then fallback to first proxy
-      const initialSrc = data.url || proxyUrls[0];
-      if (!initialSrc) {
-        statusMsg.textContent = 'No playable stream found.';
-        return;
-      }
-
-      videoPlayer.src = initialSrc;
-      videoPlayer.autoplay = true;
-      videoPlayer.play().catch(() => {});
-
-      // 2. Recommendations
-      let queryTitle = title;
-      if (!queryTitle) {
-        // fallback metadata via noembed
+      // 2. Fetch metadata via noembed if not already known
+      if (!title) {
         try {
           const metaRes = await fetch(
             `https://noembed.com/embed?url=https://www.youtube.com/watch?v=${videoId}`
           );
           const meta = await metaRes.json();
-          queryTitle = meta.title || '';
-          videoTitle.textContent = queryTitle || 'Untitled Video';
-          videoChannel.textContent = meta.author_name || '';
+          title = meta.title || '';
+          channel = meta.author_name || '';
+          videoTitle.textContent = title || 'Untitled Video';
+          videoChannel.textContent = channel;
         } catch {
           videoTitle.textContent = 'Video Loaded';
         }
       }
 
-      const query = cleanQuery(queryTitle);
+      // 3. Fetch similar videos from our backend
+      const query = cleanQuery(title);
       if (!query) {
-        statusMsg.textContent = 'Could not generate recommendations.';
+        statusMsg.textContent = 'Could not generate recommendations for this video.';
         return;
       }
 
-      statusMsg.textContent = 'Finding similar videos...';
-
       try {
-        const recRes = await fetch(`/api/recommend?q=${encodeURIComponent(query)}`);
-        const recData = await recRes.json();
+        const res = await fetch(`/api/recommend?q=${encodeURIComponent(query)}`);
+        const data = await res.json();
 
-        const filtered = (recData.videos || []).filter((v) => v.id !== videoId);
+        const filtered = (data.videos || []).filter((v) => v.id !== videoId);
         if (!filtered.length) {
           statusMsg.textContent = 'No similar videos found.';
           return;
@@ -298,7 +255,7 @@
           });
           recGrid.appendChild(card);
         });
-      } catch {
+      } catch (err) {
         statusMsg.textContent = 'Failed to load recommendations.';
       }
     }
